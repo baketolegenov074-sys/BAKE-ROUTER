@@ -53,28 +53,51 @@ fn run_route(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Err("no road nodes or invalid coordinates".into());
     }
 
-    // Try nearby alternatives in snap-distance order. The closest geometric node
-    // can belong to an isolated service road, while a nearby connected road is usable.
-    let mut selected = None;
+    // Evaluate every nearby connected pair instead of accepting the first route.
+    // This balances road-route cost against the distance from each requested point.
+    let mut selected: Option<(u128, u64, u64, u64, u64, bake_router::Route)> = None;
     let mut last_error = None;
-    'candidates: for (from_node, from_snap_m) in &start_candidates {
+    for (from_node, from_snap_m) in &start_candidates {
         for (to_node, to_snap_m) in &destination_candidates {
             match graph.route(*from_node, *to_node, mode) {
                 Ok(route) => {
-                    selected = Some((*from_node, *from_snap_m, *to_node, *to_snap_m, route));
-                    break 'candidates;
+                    let snap_cost = u128::from(*from_snap_m) + u128::from(*to_snap_m);
+                    let route_cost = match mode {
+                        bake_router::RouteMode::Shortest => u128::from(route.distance_m),
+                        bake_router::RouteMode::Fastest => {
+                            // Convert seconds to equivalent metres at 50 km/h for comparison.
+                            u128::from(route.estimated_seconds) * 50_000 / 3_600
+                        }
+                    };
+                    let score = snap_cost + route_cost;
+                    let replace = selected.as_ref().is_none_or(|current| {
+                        score < current.0
+                            || (score == current.0 && snap_cost
+                                < u128::from(current.1) + u128::from(current.3))
+                    });
+                    if replace {
+                        selected = Some((
+                            score, *from_snap_m, *to_snap_m, *from_node, *to_node, route,
+                        ));
+                    }
                 }
                 Err(error) => last_error = Some(error),
             }
         }
     }
-    let (from_node, from_snap_m, to_node, to_snap_m, route) =
+
+    let (_, from_snap_m, to_snap_m, from_node, to_node, route) =
         selected.ok_or_else(|| last_error.map(|error| error.to_string())
             .unwrap_or_else(|| "no connected road candidates".to_string()))?;
+
     println!("BAKE ROUTER route calculated");
     println!("Mode: {:?}", mode);
     println!("Start snapped to node {from_node} ({from_snap_m} m)");
     println!("Destination snapped to node {to_node} ({to_snap_m} m)");
+    println!("Total snap distance: {} m", from_snap_m + to_snap_m);
+    if from_snap_m > 100 || to_snap_m > 100 {
+        println!("WARNING: road snap exceeds 100 m; verify the requested point and road data");
+    }
     println!("Road distance: {:.2} km", route.distance_m as f64 / 1_000.0);
     println!("Estimated road time: {} min", route.estimated_seconds / 60);
     println!("Road segments: {}", route.edge_ids.len());
