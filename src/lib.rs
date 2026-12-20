@@ -311,6 +311,13 @@ mod tests {
     }
 
     #[test]
+    fn nearest_node_rejects_invalid_coordinates() {
+        let graph = sample_graph();
+        assert_eq!(graph.nearest_node(f64::NAN, 0.0), None);
+        assert_eq!(graph.nearest_node(91.0, 0.0), None);
+    }
+
+    #[test]
     fn same_start_and_destination_is_zero_length() {
         let graph = sample_graph();
         let route = graph.route(1, 1, RouteMode::Shortest).unwrap();
