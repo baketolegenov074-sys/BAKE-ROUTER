@@ -263,6 +263,7 @@ fn parse_road_way(way: &Way) -> Option<RoadWay> {
         _ => Direction::Both,
     };
 
+    // An explicit, parseable OSM maxspeed takes precedence over class defaults.
     let speed_kph = way.tags.get("maxspeed")
         .and_then(|value| parse_speed_kph(value))
         .unwrap_or_else(|| default_speed_kph(highway));
@@ -305,11 +306,11 @@ fn parse_speed_kph(value: &str) -> Option<u16> {
 fn default_speed_kph(highway: &str) -> u16 {
     match highway {
         "motorway" => 110,
-        "motorway_link" | "trunk_link" | "primary_link" | "secondary_link" | "tertiary_link" => 50,
-        "trunk" => 90,
-        "primary" => 80,
-        "secondary" => 60,
-        "tertiary" => 50,
+        "trunk" | "trunk_link" |
+        "primary" | "primary_link" |
+        "secondary" | "secondary_link" => 60,
+        "motorway_link" => 50,
+        "tertiary" | "tertiary_link" => 50,
         "living_street" => 10,
         "service" | "track" => 20,
         "road" => 30,
@@ -412,6 +413,16 @@ mod tests {
     #[test]
     fn applies_default_speed_by_road_class() {
         assert_eq!(default_speed_kph("motorway"), 110);
+        for highway in ["trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link"] {
+            assert_eq!(default_speed_kph(highway), 60, "{highway}");
+        }
+        assert_eq!(default_speed_kph("motorway_link"), 50);
+        assert_eq!(default_speed_kph("tertiary"), 50);
         assert_eq!(default_speed_kph("residential"), 40);
+        assert_eq!(parse_speed_kph("40"), Some(40));
+        assert_eq!(parse_speed_kph("60"), Some(60));
+        assert_eq!(parse_speed_kph("80"), Some(80));
+        assert_eq!(parse_speed_kph("90"), Some(90));
+        assert_eq!(parse_speed_kph("110"), Some(110));
     }
 }
