@@ -34,6 +34,7 @@ class MainActivity : Activity(), LocationListener {
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.userAgentString = web.settings.userAgentString + " BAKE-ROUTER-TEST/0.1"
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(NavBridge(), "Android")
         setContentView(web)
