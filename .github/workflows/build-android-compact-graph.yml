@@ -38,7 +38,7 @@ jobs:
       - name: Test BAKE ROUTER and compact converter
         run: cargo test --all-targets
       - name: Build original Kazakhstan road graph
-        run: cargo run --release -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
+        run: cargo run --release --bin bake-router -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
       - name: Convert to indexed mobile graph
         run: cargo run --release --bin bake-router-compact -- output/kazakhstan.brg output/kazakhstan.bri
       - name: Upload indexed Android graph
