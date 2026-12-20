@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "BakeRouterTest"
+rootProject.name = "BakeNavigator"
 include(":app")
