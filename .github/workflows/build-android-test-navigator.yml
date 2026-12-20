@@ -27,9 +27,9 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK and NDK
-        uses: android-actions/setup-android@v3
-      - name: Install NDK
-        run: sdkmanager "ndk;27.2.12479018"
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
