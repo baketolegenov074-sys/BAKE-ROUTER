@@ -133,7 +133,7 @@ fn convert(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>
     write_u32(&mut w, names.len() as u32)?;
     write_u64(&mut w, spatial.len() as u64)?;
 
-    // Fixed 32-byte node records.
+    // Fixed 40-byte node records.
     for (i, n) in nodes.iter().enumerate() {
         write_u64(&mut w, n.id)?;
         w.write_all(&n.lat.to_le_bytes())?;
