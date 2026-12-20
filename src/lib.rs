@@ -1,9 +1,9 @@
-pub mod osm_import;
-
 //! BAKE ROUTER: an independent road-routing core.
 //!
 //! This crate operates on a directed road graph. It does not depend on
 //! Valhalla, OSRM, GraphHopper, or an external routing service.
+
+pub mod osm_import;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
