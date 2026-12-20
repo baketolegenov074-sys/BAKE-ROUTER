@@ -19,28 +19,64 @@ jobs:
   archive-source:
     name: Save Kazakhstan OSM PBF in GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
-      - name: Download Kazakhstan OSM source
+      - name: Download Kazakhstan OSM source with mirror fallback
+        shell: bash
         run: |
+          set -Eeuo pipefail
           mkdir -p source
-          curl --fail --location --retry 5 --retry-delay 10 \
-            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf \
-            --output source/kazakhstan-latest.osm.pbf
-          curl --fail --location --retry 5 --retry-delay 10 \
-            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf.md5 \
-            --output source/source.md5
-          cd source
-          md5sum --check source.md5
-          sha256sum kazakhstan-latest.osm.pbf > SHA256SUMS
+          PBF="source/kazakhstan-latest.osm.pbf"
+          TMP="$PBF.part"
+          HF_BASE="https://huggingface.co/datasets/NoeFlandre/osm-geofabrik-raw-pbf-extracts/resolve/v1.3"
+          SOURCE=""
+          SNAPSHOT_DATE=""
+          EXPECTED_SHA256=""
+
+          echo "Trying Geofabrik..."
+          if curl --fail --location --retry 2 --connect-timeout 15 --output "$TMP" \
+            https://download.geofabrik.de/asia/kazakhstan/kazakhstan-latest.osm.pbf; then
+            SOURCE="Geofabrik current public extract"
+          else
+            rm -f "$TMP"
+            echo "Geofabrik unavailable; using pinned Kazakhstan mirror..."
+            curl --fail --location --retry 3 --connect-timeout 30 \
+              --output source/extracts.csv "$HF_BASE/extracts.csv"
+            read -r EXPECTED_SHA256 SNAPSHOT_DATE < <(python3 - source/extracts.csv <<'PY'
+          import csv, sys
+          with open(sys.argv[1], newline="", encoding="utf-8") as f:
+              for row in csv.DictReader(f):
+                  if row.get("file") == "kazakhstan-latest.osm.pbf":
+                      print(row["sha256"], row["osm_timestamp"])
+                      break
+              else:
+                  raise SystemExit("Kazakhstan extract missing from pinned mirror manifest")
+          PY
+          )
+            curl --fail --location --retry 3 --connect-timeout 30 \
+              --output "$TMP" "$HF_BASE/kazakhstan-latest.osm.pbf"
+            SOURCE="Pinned Hugging Face mirror of Geofabrik extract"
+          fi
+
+          mv "$TMP" "$PBF"
+          SHA256="$(sha256sum "$PBF" | awk '{print $1}')"
+          if [[ -n "$EXPECTED_SHA256" && "$EXPECTED_SHA256" != "$SHA256" ]]; then
+            echo "SHA-256 mismatch: downloaded mirror file rejected." >&2
+            exit 1
+          fi
+
+          cat > source/SHA256SUMS <<EOF
+          $SHA256  kazakhstan-latest.osm.pbf
+          EOF
           {
-            echo "Source: https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf"
-            echo "Downloaded (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-            echo "MD5:"
-            cat source.md5
-            echo "SHA-256:"
-            cat SHA256SUMS
-          } > SOURCE-MANIFEST.txt
+            echo "source=$SOURCE"
+            echo "downloaded_utc=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "osm_snapshot_timestamp=$SNAPSHOT_DATE"
+            echo "sha256=$SHA256"
+            echo "file=kazakhstan-latest.osm.pbf"
+            echo "license=ODbL"
+            echo "attribution=© OpenStreetMap contributors"
+          } > source/SOURCE-MANIFEST.txt
 
       - name: Save source as a permanent release asset
         uses: softprops/action-gh-release@v2
@@ -49,9 +85,8 @@ jobs:
           name: Kazakhstan OSM source (current)
           body: |
             Persistent source extract for BAKE ROUTER.
-            Source: Geofabrik Kazakhstan OSM PBF.
-            The original PBF is stored here as a release asset, not in the Git repository or mobile app.
-            Re-running this workflow replaces the current PBF and checksum assets with a newly downloaded extract.
+            The source PBF is stored as a GitHub Release asset, not in the Git repository or mobile app.
+            Re-running this workflow replaces the current PBF and checksum assets.
           files: |
             source/kazakhstan-latest.osm.pbf
             source/SHA256SUMS
