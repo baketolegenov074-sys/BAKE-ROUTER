@@ -75,10 +75,13 @@ jobs:
           cd android-test/native
           cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
       - name: Build Android APK
-        run: |
-          gradle --version || true
-          gradle -p android-test --no-daemon assembleDebug
+        run: gradle -p android-test --no-daemon assembleDebug
 
       - name: Upload test APK
         uses: actions/upload-artifact@v4
