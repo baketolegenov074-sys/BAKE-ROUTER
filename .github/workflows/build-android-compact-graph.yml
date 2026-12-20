@@ -1,0 +1,50 @@
+name: Build BAKE ROUTER Android graph
+
+on:
+  push:
+    branches:
+      - android-offline-runtime
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - '.github/workflows/build-android-compact-graph.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bake-router-android-graph
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: android-offline-runtime
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Download saved Kazakhstan OSM source
+        run: |
+          mkdir -p data output
+          BASE="https://github.com/baketolegenov074-sys/BAKE-ROUTER/releases/download/kazakhstan-osm-current"
+          curl --fail --location --retry 5 --retry-delay 10 "$BASE/kazakhstan-latest.osm.pbf" --output data/kazakhstan-latest.osm.pbf
+          curl --fail --location --retry 5 --retry-delay 10 "$BASE/SHA256SUMS" --output data/SHA256SUMS
+          cd data
+          sha256sum --check SHA256SUMS
+      - name: Test BAKE ROUTER and compact converter
+        run: cargo test --all-targets
+      - name: Build original Kazakhstan road graph
+        run: cargo run --release -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
+      - name: Convert to indexed mobile graph
+        run: cargo run --release --bin bake-router-compact -- output/kazakhstan.brg output/kazakhstan.bri
+      - name: Upload indexed Android graph
+        uses: actions/upload-artifact@v4
+        with:
+          name: bake-router-kazakhstan-mobile-indexed
+          path: output/kazakhstan.bri
+          if-no-files-found: error
+          retention-days: 14
