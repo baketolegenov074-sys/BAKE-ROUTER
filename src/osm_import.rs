@@ -70,7 +70,7 @@ pub fn load_graph(path: &Path) -> Result<crate::RoadGraph, Box<dyn Error>> {
     let edge_count = read_u64(&mut reader)?;
     let minimum_size = 24_u64
         .checked_add(node_count.checked_mul(24).ok_or("node count overflows graph size")?)
-        .and_then(|size| size.checked_add(edge_count.checked_mul(42)?))
+        .and_then(|size| size.checked_add(edge_count.checked_mul(36)?))
         .ok_or("graph size overflows")?;
     if minimum_size > file_len {
         return Err("routing graph is truncated or has invalid record counts".into());
@@ -371,7 +371,7 @@ mod tests {
             write_f64(&mut file, 0.01).unwrap();
             write_edge(&mut file, EdgeRecord {
                 id: 1, from: 1, to: 2, distance_m: 1_112, speed_kph: 40,
-            }, "Test Street").unwrap();
+            }, "").unwrap();
         }
         let graph = load_graph(&path).unwrap();
         let route = graph.route(1, 2, crate::RouteMode::Shortest).unwrap();
