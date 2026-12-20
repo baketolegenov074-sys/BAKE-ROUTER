@@ -2,6 +2,12 @@ name: BAKE ROUTER TEST - Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - bake-router-dev
+    paths:
+      - 'android-test/**'
+      - '.github/workflows/build-android-test-navigator.yml'
 
 permissions:
   contents: write
