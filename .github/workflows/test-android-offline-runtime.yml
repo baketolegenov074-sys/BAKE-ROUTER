@@ -1,0 +1,25 @@
+name: BAKE ROUTER Android graph format tests
+
+on:
+  push:
+    branches:
+      - android-offline-runtime
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - '.github/workflows/test-android-offline-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: android-offline-runtime
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test
+        run: cargo test --all-targets
