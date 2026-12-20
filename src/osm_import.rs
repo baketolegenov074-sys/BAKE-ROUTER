@@ -7,7 +7,7 @@ use osmpbfreader::{OsmPbfReader, Way};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::File;
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::Node;
@@ -47,6 +47,93 @@ struct EdgeRecord {
     to: u64,
     distance_m: u64,
     speed_kph: u16,
+}
+
+/// Load a previously imported BAKE ROUTER graph file.
+pub fn load_graph(path: &Path) -> Result<crate::RoadGraph, Box<dyn Error>> {
+    let file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    if file_len < 24 {
+        return Err("routing graph is shorter than its header".into());
+    }
+    let mut reader = BufReader::new(file);
+    let mut magic = [0_u8; 8];
+    reader.read_exact(&mut magic)?;
+    if &magic != MAGIC {
+        return Err("invalid BAKE ROUTER graph signature".into());
+    }
+    let version = read_u32(&mut reader)?;
+    if version != FORMAT_VERSION {
+        return Err(format!("unsupported graph format version: {version}").into());
+    }
+    let node_count = read_u64(&mut reader)?;
+    let edge_count = read_u64(&mut reader)?;
+    let minimum_size = 24_u64
+        .checked_add(node_count.checked_mul(24).ok_or("node count overflows graph size")?)
+        .and_then(|size| size.checked_add(edge_count.checked_mul(42)?))
+        .ok_or("graph size overflows")?;
+    if minimum_size > file_len {
+        return Err("routing graph is truncated or has invalid record counts".into());
+    }
+    let node_capacity = usize::try_from(node_count).map_err(|_| "node count does not fit this platform")?;
+    let edge_capacity = usize::try_from(edge_count).map_err(|_| "edge count does not fit this platform")?;
+    let mut nodes = Vec::new();
+    nodes.try_reserve(node_capacity)?;
+    for _ in 0..node_count {
+        let id = read_u64(&mut reader)?;
+        let latitude = read_f64(&mut reader)?;
+        let longitude = read_f64(&mut reader)?;
+        if !latitude.is_finite() || !longitude.is_finite()
+            || !(-90.0..=90.0).contains(&latitude)
+            || !(-180.0..=180.0).contains(&longitude)
+        {
+            return Err(format!("invalid coordinates for graph node {id}").into());
+        }
+        nodes.push(crate::Node { id, latitude, longitude });
+    }
+    let mut edges = Vec::new();
+    edges.try_reserve(edge_capacity)?;
+    for _ in 0..edge_count {
+        let id = read_u64(&mut reader)?;
+        let from = read_u64(&mut reader)?;
+        let to = read_u64(&mut reader)?;
+        let distance_m = read_u64(&mut reader)?;
+        let mut speed_bytes = [0_u8; 2];
+        reader.read_exact(&mut speed_bytes)?;
+        let speed_kph = u16::from_le_bytes(speed_bytes);
+        let mut length_bytes = [0_u8; 2];
+        reader.read_exact(&mut length_bytes)?;
+        let name_length = u16::from_le_bytes(length_bytes) as usize;
+        let mut name_bytes = vec![0_u8; name_length];
+        reader.read_exact(&mut name_bytes)?;
+        let road_name = String::from_utf8(name_bytes)
+            .map_err(|_| format!("edge {id} has an invalid UTF-8 road name"))?;
+        edges.push(crate::Edge {
+            id, from, to, distance_m, speed_kph,
+            road_name: if road_name.is_empty() { None } else { Some(road_name) },
+        });
+    }
+    let mut trailing = [0_u8; 1];
+    if reader.read(&mut trailing)? != 0 {
+        return Err("routing graph contains unexpected trailing data".into());
+    }
+    Ok(crate::RoadGraph::new(nodes, edges)?)
+}
+
+fn read_u32<R: Read>(reader: &mut R) -> std::io::Result<u32> {
+    let mut bytes = [0_u8; 4];
+    reader.read_exact(&mut bytes)?;
+    Ok(u32::from_le_bytes(bytes))
+}
+fn read_u64<R: Read>(reader: &mut R) -> std::io::Result<u64> {
+    let mut bytes = [0_u8; 8];
+    reader.read_exact(&mut bytes)?;
+    Ok(u64::from_le_bytes(bytes))
+}
+fn read_f64<R: Read>(reader: &mut R) -> std::io::Result<f64> {
+    let mut bytes = [0_u8; 8];
+    reader.read_exact(&mut bytes)?;
+    Ok(f64::from_le_bytes(bytes))
 }
 
 pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dyn Error>> {
@@ -266,6 +353,40 @@ fn write_f64<W: Write>(writer: &mut W, value: f64) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_saved_graph_and_calculates_route() {
+        let path = std::env::temp_dir().join(format!("bake-router-{}.brg", std::process::id()));
+        {
+            let mut file = File::create(&path).unwrap();
+            file.write_all(MAGIC).unwrap();
+            write_u32(&mut file, FORMAT_VERSION).unwrap();
+            write_u64(&mut file, 2).unwrap();
+            write_u64(&mut file, 1).unwrap();
+            write_u64(&mut file, 1).unwrap();
+            write_f64(&mut file, 0.0).unwrap();
+            write_f64(&mut file, 0.0).unwrap();
+            write_u64(&mut file, 2).unwrap();
+            write_f64(&mut file, 0.0).unwrap();
+            write_f64(&mut file, 0.01).unwrap();
+            write_edge(&mut file, EdgeRecord {
+                id: 1, from: 1, to: 2, distance_m: 1_112, speed_kph: 40,
+            }, "Test Street").unwrap();
+        }
+        let graph = load_graph(&path).unwrap();
+        let route = graph.route(1, 2, crate::RouteMode::Shortest).unwrap();
+        assert_eq!(route.distance_m, 1_112);
+        assert_eq!(graph.nearest_node(0.0, 0.001).unwrap().0, 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_graph_signature() {
+        let path = std::env::temp_dir().join(format!("bake-router-invalid-{}.brg", std::process::id()));
+        std::fs::write(&path, b"NOTAROUT").unwrap();
+        assert!(load_graph(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn excludes_pedestrian_roads() {
