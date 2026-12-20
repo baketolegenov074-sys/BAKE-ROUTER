@@ -1,3 +1,5 @@
+pub mod osm_import;
+
 //! BAKE ROUTER: an independent road-routing core.
 //!
 //! This crate operates on a directed road graph. It does not depend on
