@@ -73,7 +73,7 @@ fn run_route(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     let replace = selected.as_ref().is_none_or(|current| {
                         score < current.0
                             || (score == current.0 && snap_cost
-                                < u128::from(current.1) + u128::from(current.3))
+                                < u128::from(current.1) + u128::from(current.2))
                     });
                     if replace {
                         selected = Some((
@@ -94,7 +94,7 @@ fn run_route(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     println!("Mode: {:?}", mode);
     println!("Start snapped to node {from_node} ({from_snap_m} m)");
     println!("Destination snapped to node {to_node} ({to_snap_m} m)");
-    println!("Total snap distance: {} m", from_snap_m + to_snap_m);
+    println!("Total snap distance: {} m", from_snap_m.saturating_add(to_snap_m));
     if from_snap_m > 100 || to_snap_m > 100 {
         println!("WARNING: road snap exceeds 100 m; verify the requested point and road data");
     }
