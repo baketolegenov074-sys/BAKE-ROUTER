@@ -1,0 +1,3 @@
+[submodule "vendor/comaps"]
+	path = vendor/comaps
+	url = https://github.com/comaps/comaps.git
