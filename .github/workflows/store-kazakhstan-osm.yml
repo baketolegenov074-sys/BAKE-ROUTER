@@ -1,0 +1,61 @@
+name: Store Kazakhstan OSM source
+
+on:
+  push:
+    branches:
+      - bake-router-dev
+    paths:
+      - .github/workflows/store-kazakhstan-osm.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bake-router-osm-source
+  cancel-in-progress: false
+
+jobs:
+  archive-source:
+    name: Save Kazakhstan OSM PBF in GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download Kazakhstan OSM source
+        run: |
+          mkdir -p source
+          curl --fail --location --retry 5 --retry-delay 10 \
+            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf \
+            --output source/kazakhstan-latest.osm.pbf
+          curl --fail --location --retry 5 --retry-delay 10 \
+            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf.md5 \
+            --output source/source.md5
+          cd source
+          md5sum --check source.md5
+          sha256sum kazakhstan-latest.osm.pbf > SHA256SUMS
+          {
+            echo "Source: https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf"
+            echo "Downloaded (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "MD5:"
+            cat source.md5
+            echo "SHA-256:"
+            cat SHA256SUMS
+          } > SOURCE-MANIFEST.txt
+
+      - name: Save source as a permanent release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kazakhstan-osm-current
+          name: Kazakhstan OSM source (current)
+          body: |
+            Persistent source extract for BAKE ROUTER.
+            Source: Geofabrik Kazakhstan OSM PBF.
+            The original PBF is stored here as a release asset, not in the Git repository or mobile app.
+            Re-running this workflow replaces the current PBF and checksum assets with a newly downloaded extract.
+          files: |
+            source/kazakhstan-latest.osm.pbf
+            source/SHA256SUMS
+            source/SOURCE-MANIFEST.txt
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          make_latest: true
