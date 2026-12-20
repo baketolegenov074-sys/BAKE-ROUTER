@@ -15,6 +15,15 @@ BAKE ROUTER разрабатывается как самостоятельный
 - Учёт направлений one-way, названий дорог и простых maxspeed.
 - Автоматические тесты ядра и правил импорта.
 
+## Исходная карта Казахстана
+
+Исходный файл OSM PBF хранится отдельно от кода в GitHub Releases:
+- Релиз: `kazakhstan-osm-current`
+- Файл: `kazakhstan-latest.osm.pbf`
+- Контрольная сумма: `SHA256SUMS`
+
+Для обновления исходной карты запустите GitHub Actions → **Store Kazakhstan OSM source**. Файл останется в релизе и не будет удаляться вместе с временными Actions-артефактами.
+
 ## Импорт дорожной сети
 
 ```sh
@@ -23,7 +32,7 @@ cargo run --release -- import-osm kazakhstan-latest.osm.pbf kazakhstan.brg
 
 Подробности: [docs/OSM_IMPORT.md](docs/OSM_IMPORT.md).
 
-Для импорта полного Казахстана откройте GitHub Actions → **Build Kazakhstan road graph** → **Run workflow**. Результат появится как артефакт `bake-router-kazakhstan-graph`.
+Для построения графа откройте GitHub Actions → **Build Kazakhstan road graph** → **Run workflow**. Этот процесс скачивает сохранённый файл из релиза, а не из Geofabrik. Результат появится как временный артефакт `bake-router-kazakhstan-graph`.
 
 ## Проверка
 
