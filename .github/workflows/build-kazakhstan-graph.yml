@@ -2,6 +2,13 @@ name: Build Kazakhstan road graph
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - bake-router-dev
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - '.github/workflows/build-kazakhstan-graph.yml'
 
 permissions:
   contents: read
@@ -43,6 +50,9 @@ jobs:
 
       - name: Build Kazakhstan routing graph
         run: cargo run --release -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
+
+      - name: Test a real route in Shymkent
+        run: cargo run --release -- route output/kazakhstan.brg 42.3154 69.5869 42.3300 69.6000 fastest
 
       - name: Publish routing graph artifact
         uses: actions/upload-artifact@v4
