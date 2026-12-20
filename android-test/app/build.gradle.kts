@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.bake.routertest"
+        applicationId = "com.bake.navigator"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
