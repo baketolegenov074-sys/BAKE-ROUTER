@@ -142,6 +142,31 @@ impl RoadGraph {
             .min_by_key(|(_, distance)| *distance)
     }
 
+    /// Return the closest road nodes, ordered by straight-line snap distance.
+    /// Keeping several candidates lets the caller avoid snapping onto an isolated road.
+    pub fn nearest_nodes(&self, latitude: f64, longitude: f64, limit: usize) -> Vec<(u64, u64)> {
+        if limit == 0 || !latitude.is_finite() || !longitude.is_finite()
+            || !(-90.0..=90.0).contains(&latitude)
+            || !(-180.0..=180.0).contains(&longitude)
+        {
+            return Vec::new();
+        }
+        let mut nearest: Vec<(u64, u64)> = Vec::with_capacity(limit);
+        for node in self.nodes.values() {
+            let candidate = (node.id, haversine_m(latitude, longitude, node.latitude, node.longitude));
+            let position = nearest.iter().position(|item| candidate.1 < item.1).unwrap_or(nearest.len());
+            if position < limit {
+                nearest.insert(position, candidate);
+                if nearest.len() > limit {
+                    nearest.pop();
+                }
+            } else if nearest.len() < limit {
+                nearest.push(candidate);
+            }
+        }
+        nearest
+    }
+
     /// Calculate a route using A* and a straight-line distance heuristic.
     pub fn route(&self, from: u64, to: u64, mode: RouteMode) -> Result<Route, RoutingError> {
         let start_node = self.nodes.get(&from).ok_or(RoutingError::MissingNode(from))?;
