@@ -1,104 +1,48 @@
-name: BAKE ROUTER TEST - Android APK
+name: BAKE NAVIGATOR - Android APK
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - bake-router-dev
+      - bake-navigator-dev
     paths:
       - 'android-test/**'
       - '.github/workflows/build-android-test-navigator.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-test-navigator:
+  build-navigator:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Install Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
           accept-android-sdk-licenses: true
-
-      - name: Install Android SDK packages and NDK
+      - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Install cargo-ndk and osmium
-        run: |
-          cargo install cargo-ndk --locked
-          sudo apt-get update
-          sudo apt-get install -y osmium-tool
-
-      - name: Download saved Shymkent graph, or build it once
-        id: graph
-        run: |
-          mkdir -p android-test/app/src/main/assets data output
-          if curl --fail --location --silent --show-error \
-            "https://github.com/baketolegenov074-sys/BAKE-ROUTER/releases/download/shymkent-test-graph/shymkent.brg" \
-            --output android-test/app/src/main/assets/shymkent.brg; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-            echo "Using saved Shymkent graph."
-          else
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            BASE="https://github.com/baketolegenov074-sys/BAKE-ROUTER/releases/download/kazakhstan-osm-current"
-            curl --fail --location --retry 5 --retry-delay 10 "$BASE/kazakhstan-latest.osm.pbf" --output data/kazakhstan-latest.osm.pbf
-            curl --fail --location --retry 5 --retry-delay 10 "$BASE/SHA256SUMS" --output data/SHA256SUMS
-            (cd data && sha256sum --check SHA256SUMS)
-            osmium extract --bbox=69.20,42.10,69.90,42.60 --strategy=complete_ways \
-              data/kazakhstan-latest.osm.pbf --output=data/shymkent.osm.pbf
-            cargo run --release -- import-osm data/shymkent.osm.pbf output/shymkent.brg
-            cp output/shymkent.brg android-test/app/src/main/assets/shymkent.brg
-          fi
-
-      - name: Save the small Shymkent graph for future builds
-        if: steps.graph.outputs.found == 'false'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: shymkent-test-graph
-          name: BAKE ROUTER TEST - Shymkent road graph
-          body: Small Shymkent-only test graph for the BAKE ROUTER Android test navigator.
-          files: output/shymkent.brg
-          make_latest: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build Rust routing library for Android
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          cd android-test/native
-          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
-
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Build Android APK
+      - name: Build BAKE NAVIGATOR APK
         run: gradle -p android-test --no-daemon assembleDebug
-
-      - name: Upload test APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: bake-router-test-android
+          name: bake-navigator-android
           path: android-test/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
