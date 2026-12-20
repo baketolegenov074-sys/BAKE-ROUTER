@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>BAKE ROUTER TEST</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}html,body,#map{height:100%;margin:0;font-family:Arial,sans-serif}
+#map{position:absolute;inset:0}
+.panel{position:absolute;z-index:1000;top:10px;left:10px;right:10px;background:#fff;border-radius:12px;padding:10px;box-shadow:0 2px 12px #0003}
+.row{display:flex;gap:7px}.row input{min-width:0;flex:1;padding:11px;border:1px solid #bbb;border-radius:8px;font-size:15px}
+button{border:0;border-radius:8px;background:#172b4d;color:white;padding:10px 12px;font-size:14px}
+#status{font-size:13px;margin-top:7px;color:#333}#results{max-height:130px;overflow:auto}
+#results button{display:block;width:100%;text-align:left;margin-top:5px;background:#edf2f7;color:#172b4d}
+.bottom{position:absolute;z-index:1000;bottom:14px;left:10px;right:10px;background:white;border-radius:12px;padding:10px;box-shadow:0 2px 12px #0003}
+#summary{font-size:14px;margin-bottom:8px}.bottom .row button{flex:1}
+.small{font-size:11px;color:#555;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <div class="row"><input id="search" placeholder="Куда едем? Адрес или место"><button onclick="searchPlace()">Найти</button></div>
+  <div id="results"></div><div id="status">Загрузка дорожной сети и GPS…</div>
+</div>
+<div class="bottom">
+  <div id="summary">Выберите пункт назначения на карте или найдите адрес.</div>
+  <div class="row"><button onclick="buildRoute()">Построить маршрут</button><button onclick="startNavigation()">В путь</button><button onclick="centerGps()">GPS</button></div>
+  <div class="small">Тестовый режим. Карта © OpenStreetMap contributors.</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([42.3154,69.5869],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+let gps=null,gpsMarker=null,destination=null,destMarker=null,routeLine=null,routePoints=[],navigation=false,lastReroute=0,turns=[],said=new Set();
+const statusEl=document.getElementById('status'),summary=document.getElementById('summary');
+function setStatus(s){statusEl.textContent=s}
+function centerGps(){if(gps)map.setView(gps,16)}
+function setDestination(lat,lon,label='Точка на карте'){
+ destination=[lat,lon]; if(destMarker)map.removeLayer(destMarker);
+ destMarker=L.marker(destination).addTo(map).bindPopup(label).openPopup();
+ summary.textContent='Назначение: '+label; if(gps)buildRoute();
+}
+map.on('click',e=>setDestination(e.latlng.lat,e.latlng.lng));
+async function searchPlace(){
+ const q=document.getElementById('search').value.trim();if(q.length<3)return;
+ setStatus('Ищем адрес…');
+ try{
+  const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='+encodeURIComponent(q);
+  const data=await (await fetch(url)).json(), box=document.getElementById('results');box.innerHTML='';
+  data.forEach(item=>{const b=document.createElement('button');b.textContent=item.display_name;b.onclick=()=>{box.innerHTML='';setDestination(Number(item.lat),Number(item.lon),item.display_name);map.setView([item.lat,item.lon],16)};box.appendChild(b)});
+  setStatus(data.length?'Выберите найденный адрес':'Адрес не найден');
+ }catch(e){setStatus('Поиск адреса временно недоступен')}
+}
+function buildRoute(){
+ if(!gps||!destination){setStatus('Нужны GPS и точка назначения');return}
+ try{
+  const data=JSON.parse(Android.routeTo(destination[0],destination[1]));
+  if(!data.ok){setStatus(data.error||'Маршрут не найден');return}
+  routePoints=data.points; if(routeLine)map.removeLayer(routeLine);
+  routeLine=L.polyline(routePoints,{color:'#1769aa',weight:6,opacity:.9}).addTo(map);
+  map.fitBounds(routeLine.getBounds(),{padding:[35,35]});
+  const km=(data.distance_m/1000).toFixed(1),mins=Math.max(1,Math.round(data.seconds/60));
+  summary.textContent=km+' км · около '+mins+' мин · привязка: '+data.start_snap_m+' м / '+data.end_snap_m+' м';
+  turns=makeTurns(routePoints);said.clear();lastReroute=Date.now();
+  setStatus('Маршрут построен собственным BAKE ROUTER');
+ }catch(e){setStatus('Ошибка расчёта: '+e.message)}
+}
+function bearing(a,b){const r=Math.PI/180,y=Math.sin((b[1]-a[1])*r)*Math.cos(b[0]*r),x=Math.cos(a[0]*r)*Math.sin(b[0]*r)-Math.sin(a[0]*r)*Math.cos(b[0]*r)*Math.cos((b[1]-a[1])*r);return(Math.atan2(y,x)*180/Math.PI+360)%360}
+function makeTurns(p){const out=[];for(let i=1;i<p.length-1;i++){const d=((bearing(p[i-1],p[i+1])-bearing(p[i-1],p[i])+540)%360)-180;if(Math.abs(d)>35)out.push({point:p[i],direction:d>0?'направо':'налево',id:i})}return out}
+function distance(a,b){const r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r,x=Math.sin(dl/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)**2;return 6371000*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
+function startNavigation(){if(!routePoints.length){buildRoute();if(!routePoints.length)return}navigation=true;said.clear();Android.speak('Навигация началась. Следуйте по синей линии.');setStatus('Навигация включена')}
+function updateGuidance(){
+ if(!navigation||!gps||!routePoints.length)return;
+ let nearest=Infinity;routePoints.forEach(p=>nearest=Math.min(nearest,distance(gps,p)));
+ if(nearest>90&&Date.now()-lastReroute>15000){setStatus('Отклонение от маршрута. Перестраиваем…');buildRoute();Android.speak('Маршрут перестроен');return}
+ turns.forEach(t=>{const d=distance(gps,t.point);if(d<100&&!said.has(t.id)){said.add(t.id);Android.speak(d<35?'Поверните '+t.direction:'Через '+Math.round(d/10)*10+' метров поверните '+t.direction)}});
+}
+window.updateLocation=(lat,lon,accuracy)=>{
+ gps=[lat,lon];if(!gpsMarker)gpsMarker=L.circleMarker(gps,{radius:8,color:'#0759c7',fillColor:'#3b82f6',fillOpacity:1}).addTo(map);else gpsMarker.setLatLng(gps);
+ setStatus('GPS: точность '+Math.round(accuracy)+' м');if(!routePoints.length)map.setView(gps,15);updateGuidance();
+};
+</script>
+</body>
+</html>
