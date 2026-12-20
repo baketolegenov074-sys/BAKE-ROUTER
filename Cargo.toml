@@ -1,0 +1,18 @@
+[package]
+name = "bake-router"
+version = "0.1.0"
+edition = "2021"
+description = "Independent road routing engine for BAKE MAPS and BAKE TAXI"
+license = "MIT"
+
+[lib]
+name = "bake_router"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bake-router"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
