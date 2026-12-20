@@ -1,0 +1,52 @@
+name: Build Kazakhstan road graph
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bake-router-kazakhstan-import
+  cancel-in-progress: false
+
+jobs:
+  import-kazakhstan:
+    name: Download and convert Kazakhstan roads
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download Kazakhstan OSM extract
+        run: |
+          mkdir -p data output
+          curl --fail --location --retry 5 --retry-delay 10 \
+            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf \
+            --output data/kazakhstan-latest.osm.pbf
+          curl --fail --location --retry 5 --retry-delay 10 \
+            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf.md5 \
+            --output data/kazakhstan-latest.osm.pbf.md5
+          cd data
+          md5sum --check kazakhstan-latest.osm.pbf.md5
+
+      - name: Test BAKE ROUTER
+        run: cargo test --all-targets
+
+      - name: Build Kazakhstan routing graph
+        run: cargo run --release -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
+
+      - name: Publish routing graph artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bake-router-kazakhstan-graph
+          path: output/kazakhstan.brg
+          if-no-files-found: error
+          retention-days: 7

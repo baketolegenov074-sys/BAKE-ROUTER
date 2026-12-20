@@ -23,6 +23,8 @@ cargo run --release -- import-osm kazakhstan-latest.osm.pbf kazakhstan.brg
 
 Подробности: [docs/OSM_IMPORT.md](docs/OSM_IMPORT.md).
 
+Для импорта полного Казахстана откройте GitHub Actions → **Build Kazakhstan road graph** → **Run workflow**. Результат появится как артефакт `bake-router-kazakhstan-graph`.
+
 ## Проверка
 
 ```sh
