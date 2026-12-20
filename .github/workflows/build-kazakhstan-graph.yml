@@ -51,8 +51,14 @@ jobs:
       - name: Build Kazakhstan routing graph
         run: cargo run --release -- import-osm data/kazakhstan-latest.osm.pbf output/kazakhstan.brg
 
-      - name: Test a real route in Shymkent
+      - name: Test Shymkent fastest route
         run: cargo run --release -- route output/kazakhstan.brg 42.3154 69.5869 42.3300 69.6000 fastest
+
+      - name: Test Shymkent shortest route
+        run: cargo run --release -- route output/kazakhstan.brg 42.3154 69.5869 42.3300 69.6000 shortest
+
+      - name: Test cross-city route toward Shymkent airport
+        run: cargo run --release -- route output/kazakhstan.brg 42.3154 69.5869 42.3642 69.4786 fastest
 
       - name: Publish routing graph artifact
         uses: actions/upload-artifact@v4
