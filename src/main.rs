@@ -47,11 +47,30 @@ fn run_route(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         "fastest" => bake_router::RouteMode::Fastest,
         other => return Err(format!("unknown route mode: {other}").into()),
     };
-    let (from_node, from_snap_m) = graph.nearest_node(from_lat, from_lon)
-        .ok_or("no road nodes or invalid start coordinates")?;
-    let (to_node, to_snap_m) = graph.nearest_node(to_lat, to_lon)
-        .ok_or("no road nodes or invalid destination coordinates")?;
-    let route = graph.route(from_node, to_node, mode)?;
+    let start_candidates = graph.nearest_nodes(from_lat, from_lon, 8);
+    let destination_candidates = graph.nearest_nodes(to_lat, to_lon, 8);
+    if start_candidates.is_empty() || destination_candidates.is_empty() {
+        return Err("no road nodes or invalid coordinates".into());
+    }
+
+    // Try nearby alternatives in snap-distance order. The closest geometric node
+    // can belong to an isolated service road, while a nearby connected road is usable.
+    let mut selected = None;
+    let mut last_error = None;
+    'candidates: for (from_node, from_snap_m) in &start_candidates {
+        for (to_node, to_snap_m) in &destination_candidates {
+            match graph.route(*from_node, *to_node, mode) {
+                Ok(route) => {
+                    selected = Some((*from_node, *from_snap_m, *to_node, *to_snap_m, route));
+                    break 'candidates;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+    }
+    let (from_node, from_snap_m, to_node, to_snap_m, route) =
+        selected.ok_or_else(|| last_error.map(|error| error.to_string())
+            .unwrap_or_else(|| "no connected road candidates".to_string()))?;
     println!("BAKE ROUTER route calculated");
     println!("Mode: {:?}", mode);
     println!("Start snapped to node {from_node} ({from_snap_m} m)");
