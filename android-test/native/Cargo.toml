@@ -1,0 +1,13 @@
+[package]
+name = "bake-router-android"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "bake_router_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+bake-router = { path = "../.." }
+jni = "0.21.1"
+serde_json = "1"
