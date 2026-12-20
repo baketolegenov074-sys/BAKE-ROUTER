@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   import-kazakhstan:
-    name: Download and convert Kazakhstan roads
+    name: Convert saved Kazakhstan roads
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -25,17 +25,18 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Download Kazakhstan OSM extract
+      - name: Download saved Kazakhstan OSM source
         run: |
           mkdir -p data output
+          BASE="https://github.com/baketolegenov074-sys/BAKE-ROUTER/releases/download/kazakhstan-osm-current"
           curl --fail --location --retry 5 --retry-delay 10 \
-            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf \
+            "$BASE/kazakhstan-latest.osm.pbf" \
             --output data/kazakhstan-latest.osm.pbf
           curl --fail --location --retry 5 --retry-delay 10 \
-            https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf.md5 \
-            --output data/kazakhstan-latest.osm.pbf.md5
+            "$BASE/SHA256SUMS" \
+            --output data/SHA256SUMS
           cd data
-          md5sum --check kazakhstan-latest.osm.pbf.md5
+          sha256sum --check SHA256SUMS
 
       - name: Test BAKE ROUTER
         run: cargo test --all-targets
