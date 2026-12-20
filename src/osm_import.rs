@@ -143,7 +143,7 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
 
     writer.flush()?;
     let mut file = writer.into_inner()?;
-    file.seek(SeekFrom::Start(12))?;
+    file.seek(SeekFrom::Start(20))?;
     file.write_all(&edge_count.to_le_bytes())?;
     file.flush()?;
 
