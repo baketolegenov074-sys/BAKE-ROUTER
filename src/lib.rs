@@ -128,6 +128,20 @@ impl RoadGraph {
         Ok(())
     }
 
+    /// Find the nearest road-graph node to a geographic coordinate.
+    /// Returns the node ID and straight-line snap distance in metres.
+    pub fn nearest_node(&self, latitude: f64, longitude: f64) -> Option<(u64, u64)> {
+        if !latitude.is_finite() || !longitude.is_finite()
+            || !(-90.0..=90.0).contains(&latitude)
+            || !(-180.0..=180.0).contains(&longitude)
+        {
+            return None;
+        }
+        self.nodes.values()
+            .map(|node| (node.id, haversine_m(latitude, longitude, node.latitude, node.longitude)))
+            .min_by_key(|(_, distance)| *distance)
+    }
+
     /// Calculate a route using A* and a straight-line distance heuristic.
     pub fn route(&self, from: u64, to: u64, mode: RouteMode) -> Result<Route, RoutingError> {
         let start_node = self.nodes.get(&from).ok_or(RoutingError::MissingNode(from))?;
