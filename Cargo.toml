@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "bake-router"
 path = "src/main.rs"
 
+[[bin]]
+name = "bake-router-compact"
+path = "src/bin/compact_graph.rs"
+
 [dependencies]
 osmpbfreader = "0.19.1"
 
