@@ -9,6 +9,10 @@ on:
       - 'android-test/**'
       - '.github/workflows/build-android-test-navigator.yml'
 
+concurrency:
+  group: bake-navigator-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
