@@ -1,0 +1,296 @@
+//! OpenStreetMap PBF import into the BAKE ROUTER road-graph file format.
+//!
+//! The importer is deliberately separate from routing. It reads only roads
+//! usable by ordinary motor vehicles and preserves OSM node IDs and road names.
+
+use osmpbfreader::{OsmPbfReader, Way};
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::fs::File;
+use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::path::Path;
+
+use crate::Node;
+
+const MAGIC: &[u8; 8] = b"BAKEROUT";
+const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone)]
+struct RoadWay {
+    id: u64,
+    node_ids: Vec<i64>,
+    name: String,
+    speed_kph: u16,
+    direction: Direction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Both,
+    Forward,
+    Reverse,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ImportStats {
+    pub source_ways: u64,
+    pub road_ways: u64,
+    pub graph_nodes: u64,
+    pub directed_edges: u64,
+    pub skipped_segments: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EdgeRecord {
+    id: u64,
+    from: u64,
+    to: u64,
+    distance_m: u64,
+    speed_kph: u16,
+}
+
+pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dyn Error>> {
+    let mut stats = ImportStats::default();
+    let mut required_nodes = HashSet::<i64>::new();
+    let mut roads = Vec::<RoadWay>::new();
+
+    // Pass 1: collect eligible roads and the node IDs they reference.
+    let mut reader = OsmPbfReader::new(File::open(input)?);
+    for item in reader.iter_ways() {
+        let way = item?;
+        stats.source_ways += 1;
+        if let Some(road) = parse_road_way(&way) {
+            for node_id in &road.node_ids {
+                required_nodes.insert(*node_id);
+            }
+            roads.push(road);
+        }
+    }
+
+    if roads.is_empty() {
+        return Err("PBF contains no eligible motor-vehicle roads".into());
+    }
+
+    // Pass 2: retain coordinates only for nodes used by eligible roads.
+    let mut coordinates = HashMap::<i64, (f64, f64)>::with_capacity(required_nodes.len());
+    let mut reader = OsmPbfReader::new(File::open(input)?);
+    for item in reader.iter_nodes() {
+        let node = item?;
+        let id = node.id.0;
+        if required_nodes.contains(&id) {
+            coordinates.insert(id, (node.lat(), node.lon()));
+        }
+    }
+
+    let graph_nodes: Vec<Node> = coordinates
+        .iter()
+        .filter_map(|(id, (latitude, longitude))| {
+            u64::try_from(*id).ok().map(|id| Node { id, latitude: *latitude, longitude: *longitude })
+        })
+        .collect();
+
+    let file = File::create(output)?;
+    let mut writer = BufWriter::new(file);
+
+    // File layout: magic[8], version[u32], node_count[u64], edge_count[u64],
+    // node records, then directed edge records.
+    writer.write_all(MAGIC)?;
+    write_u32(&mut writer, FORMAT_VERSION)?;
+    write_u64(&mut writer, graph_nodes.len() as u64)?;
+    write_u64(&mut writer, 0)?; // Patched after edge streaming.
+
+    for node in &graph_nodes {
+        write_u64(&mut writer, node.id)?;
+        write_f64(&mut writer, node.latitude)?;
+        write_f64(&mut writer, node.longitude)?;
+    }
+
+    let mut next_edge_id = 1_u64;
+    let mut edge_count = 0_u64;
+
+    for road in &roads {
+        for pair in road.node_ids.windows(2) {
+            let Some(&(lat1, lon1)) = coordinates.get(&pair[0]) else {
+                stats.skipped_segments += 1;
+                continue;
+            };
+            let Some(&(lat2, lon2)) = coordinates.get(&pair[1]) else {
+                stats.skipped_segments += 1;
+                continue;
+            };
+            let (Ok(from), Ok(to)) = (u64::try_from(pair[0]), u64::try_from(pair[1])) else {
+                stats.skipped_segments += 1;
+                continue;
+            };
+            let distance_m = haversine_m(lat1, lon1, lat2, lon2).max(1);
+
+            if road.direction != Direction::Reverse {
+                write_edge(&mut writer, EdgeRecord {
+                    id: next_edge_id, from, to, distance_m, speed_kph: road.speed_kph,
+                }, &road.name)?;
+                next_edge_id += 1;
+                edge_count += 1;
+            }
+            if road.direction != Direction::Forward {
+                write_edge(&mut writer, EdgeRecord {
+                    id: next_edge_id, from: to, to: from, distance_m, speed_kph: road.speed_kph,
+                }, &road.name)?;
+                next_edge_id += 1;
+                edge_count += 1;
+            }
+        }
+    }
+
+    writer.flush()?;
+    let mut file = writer.into_inner()?;
+    file.seek(SeekFrom::Start(12))?;
+    file.write_all(&edge_count.to_le_bytes())?;
+    file.flush()?;
+
+    stats.road_ways = roads.len() as u64;
+    stats.graph_nodes = graph_nodes.len() as u64;
+    stats.directed_edges = edge_count;
+    Ok(stats)
+}
+
+fn parse_road_way(way: &Way) -> Option<RoadWay> {
+    let highway = way.tags.get("highway")?.as_str();
+    if !is_routable_highway(highway) || way.nodes.len() < 2 {
+        return None;
+    }
+
+    if is_restricted(&way.tags, "access")
+        || is_restricted(&way.tags, "vehicle")
+        || is_restricted(&way.tags, "motor_vehicle")
+        || is_restricted(&way.tags, "motorcar")
+        || way.tags.get("area").is_some_and(|value| value == "yes")
+    {
+        return None;
+    }
+
+    let direction = match way.tags.get("oneway").map(|value| value.as_str()) {
+        Some("-1") => Direction::Reverse,
+        Some("yes" | "1" | "true") => Direction::Forward,
+        Some("no" | "0" | "false") => Direction::Both,
+        _ if way.tags.get("junction").is_some_and(|value| value == "roundabout" || value == "circular") => Direction::Forward,
+        _ => Direction::Both,
+    };
+
+    let speed_kph = way.tags.get("maxspeed")
+        .and_then(|value| parse_speed_kph(value))
+        .unwrap_or_else(|| default_speed_kph(highway));
+
+    Some(RoadWay {
+        id: u64::try_from(way.id.0).ok()?,
+        node_ids: way.nodes.iter().map(|node| node.0).collect(),
+        name: way.tags.get("name").map(|value| value.to_string()).unwrap_or_default(),
+        speed_kph: speed_kph.clamp(5, 200),
+        direction,
+    })
+}
+
+fn is_restricted(tags: &osmpbfreader::Tags, key: &str) -> bool {
+    matches!(tags.get(key).map(|value| value.as_str()), Some("no" | "private"))
+}
+
+fn is_routable_highway(value: &str) -> bool {
+    matches!(value,
+        "motorway" | "motorway_link" |
+        "trunk" | "trunk_link" |
+        "primary" | "primary_link" |
+        "secondary" | "secondary_link" |
+        "tertiary" | "tertiary_link" |
+        "unclassified" | "residential" | "living_street" |
+        "service" | "track" | "road"
+    )
+}
+
+fn parse_speed_kph(value: &str) -> Option<u16> {
+    let value = value.trim().to_ascii_lowercase();
+    let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
+    if !number.is_finite() || number <= 0.0 {
+        return None;
+    }
+    let kph = if value.contains("mph") { number * 1.609_344 } else { number };
+    Some(kph.round().clamp(5.0, 200.0) as u16)
+}
+
+fn default_speed_kph(highway: &str) -> u16 {
+    match highway {
+        "motorway" => 110,
+        "motorway_link" | "trunk_link" | "primary_link" | "secondary_link" | "tertiary_link" => 50,
+        "trunk" => 90,
+        "primary" => 80,
+        "secondary" => 60,
+        "tertiary" => 50,
+        "living_street" => 10,
+        "service" | "track" => 20,
+        "road" => 30,
+        _ => 40,
+    }
+}
+
+fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> u64 {
+    let radius_m = 6_371_000.0_f64;
+    let lat1 = lat1.to_radians();
+    let lat2 = lat2.to_radians();
+    let d_lat = (lat2 - lat1) / 2.0;
+    let d_lon = (lon2 - lon1).to_radians() / 2.0;
+    let a = d_lat.sin().powi(2) + lat1.cos() * lat2.cos() * d_lon.sin().powi(2);
+    (2.0 * radius_m * a.sqrt().asin()).round() as u64
+}
+
+fn write_edge<W: Write>(writer: &mut W, edge: EdgeRecord, name: &str) -> std::io::Result<()> {
+    write_u64(writer, edge.id)?;
+    write_u64(writer, edge.from)?;
+    write_u64(writer, edge.to)?;
+    write_u64(writer, edge.distance_m)?;
+    writer.write_all(&edge.speed_kph.to_le_bytes())?;
+    let bytes = name.as_bytes();
+    let length = bytes.len().min(u16::MAX as usize) as u16;
+    writer.write_all(&length.to_le_bytes())?;
+    writer.write_all(&bytes[..length as usize])?;
+    Ok(())
+}
+
+fn write_u32<W: Write>(writer: &mut W, value: u32) -> std::io::Result<()> {
+    writer.write_all(&value.to_le_bytes())
+}
+fn write_u64<W: Write>(writer: &mut W, value: u64) -> std::io::Result<()> {
+    writer.write_all(&value.to_le_bytes())
+}
+fn write_f64<W: Write>(writer: &mut W, value: f64) -> std::io::Result<()> {
+    writer.write_all(&value.to_le_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excludes_pedestrian_roads() {
+        assert!(!is_routable_highway("footway"));
+        assert!(!is_routable_highway("cycleway"));
+        assert!(!is_routable_highway("steps"));
+    }
+
+    #[test]
+    fn accepts_motor_vehicle_roads() {
+        assert!(is_routable_highway("residential"));
+        assert!(is_routable_highway("primary"));
+        assert!(is_routable_highway("service"));
+    }
+
+    #[test]
+    fn parses_speed_units() {
+        assert_eq!(parse_speed_kph("50"), Some(50));
+        assert_eq!(parse_speed_kph("30 mph"), Some(48));
+        assert_eq!(parse_speed_kph("signals"), None);
+    }
+
+    #[test]
+    fn applies_default_speed_by_road_class() {
+        assert_eq!(default_speed_kph("motorway"), 110);
+        assert_eq!(default_speed_kph("residential"), 40);
+    }
+}

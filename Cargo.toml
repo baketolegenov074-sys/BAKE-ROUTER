@@ -1,6 +1,6 @@
 [package]
 name = "bake-router"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Independent road routing engine for BAKE MAPS and BAKE TAXI"
 license = "MIT"
@@ -14,5 +14,6 @@ name = "bake-router"
 path = "src/main.rs"
 
 [dependencies]
+osmpbfreader = "0.19.1"
 
 [dev-dependencies]
