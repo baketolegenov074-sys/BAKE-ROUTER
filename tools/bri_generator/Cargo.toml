@@ -1,0 +1,8 @@
+[package]
+name = "bakeidx2-generator"
+version = "0.2.0"
+edition = "2021"
+description = "BAKEIDX2 Kazakhstan OSM routing graph generator with incoming-edge index"
+
+[dependencies]
+osmpbfreader = "0.19.1"
