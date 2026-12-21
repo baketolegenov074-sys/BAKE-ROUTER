@@ -1,0 +1,132 @@
+name: Generate and publish Kazakhstan BAKEIDX2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/bri_generator/**"
+      - ".github/workflows/generate-kazakhstan-bakeidx2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bake-router-kazakhstan-bakeidx2
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Build BAKEIDX2 from fresh Geofabrik Kazakhstan PBF
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout BAKE-ROUTER
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/bri_generator
+
+      - name: Test BAKEIDX2 generator
+        run: cargo test --manifest-path tools/bri_generator/Cargo.toml
+
+      - name: Download fresh Kazakhstan OSM PBF
+        shell: bash
+        run: |
+          mkdir -p data dist
+          PBF_URL="https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf"
+          curl --fail --location --retry 5 --retry-delay 10 "$PBF_URL" --output data/kazakhstan-latest.osm.pbf
+          curl --fail --location --retry 5 --retry-delay 10 "$PBF_URL.md5" --output data/kazakhstan-latest.osm.pbf.md5
+          (cd data && md5sum --check kazakhstan-latest.osm.pbf.md5)
+          echo "PBF_URL=$PBF_URL" >> "$GITHUB_ENV"
+          echo "PBF_BYTES=$(stat -c%s data/kazakhstan-latest.osm.pbf)" >> "$GITHUB_ENV"
+          echo "PBF_SHA256=$(sha256sum data/kazakhstan-latest.osm.pbf | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "PBF_LAST_MODIFIED=$(curl -fsSI "$PBF_URL" | awk 'BEGIN{IGNORECASE=1} /^Last-Modified:/ {sub(/\r$/, ""); sub(/^[^:]*: /, ""); print; exit}')" >> "$GITHUB_ENV"
+
+      - name: Generate indexed Kazakhstan graph
+        run: cargo run --release --manifest-path tools/bri_generator/Cargo.toml -- data/kazakhstan-latest.osm.pbf dist/kazakhstan.bri
+
+      - name: Validate BAKEIDX2 geometry and incoming-edge index
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import mmap, struct
+          from pathlib import Path
+          p = Path("dist/kazakhstan.bri")
+          size = p.stat().st_size
+          with p.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+              magic, version, nodes, edges, names, spatial = struct.unpack_from("<8sIQQIQ", mm, 0)
+              assert magic == b"BAKEIDX2" and version == 2
+              assert nodes > 0 and edges > 0 and names > 0 and spatial == nodes
+              edge_offset = 40 + nodes * 40
+              cursor = edge_offset + edges * 16
+              for _ in range(names):
+                  n = struct.unpack_from("<H", mm, cursor)[0]
+                  cursor += 2 + n
+                  assert cursor <= size
+              spatial_offset = cursor
+              geometry_header = spatial_offset + spatial * 16
+              gm, gv, ge = struct.unpack_from("<8sIQ", mm, geometry_header)
+              assert (gm, gv, ge) == (b"BAKEGEO2", 1, edges)
+              geometry_offset = geometry_header + 20
+              assert geometry_offset + edges * 4 <= size
+              for i in range(edges):
+                  point = struct.unpack_from("<I", mm, geometry_offset + i * 4)[0]
+                  target = struct.unpack_from("<I", mm, edge_offset + i * 16)[0]
+                  assert point == target and point < nodes
+              incoming_header = geometry_offset + edges * 4
+              im, iv, inode_count, iedge_count = struct.unpack_from("<8sIQQ", mm, incoming_header)
+              assert (im, iv, inode_count, iedge_count) == (b"BAKEINC2", 1, nodes, edges)
+              directory = incoming_header + 28
+              records = directory + nodes * 16
+              assert records + edges * 8 == size
+              total = 0
+              for node in range(nodes):
+                  first, count, _ = struct.unpack_from("<QII", mm, directory + node * 16)
+                  assert first + count <= edges
+                  total += count
+              assert total == edges, (total, edges)
+              for i in range(edges):
+                  edge_index, source = struct.unpack_from("<II", mm, records + i * 8)
+                  assert edge_index < edges and source < nodes
+          print(f"BAKEIDX2 valid: {nodes:,} nodes, {edges:,} directed edges, complete geometry and incoming index, {size:,} bytes")
+          PY
+
+      - name: Write source manifest
+        shell: bash
+        run: |
+          cat > dist/SOURCE-MANIFEST.txt <<EOF
+          Format: BAKEIDX2 + BAKEGEO2 v1 + BAKEINC2 v1
+          PBF source: $PBF_URL
+          Geofabrik Last-Modified: $PBF_LAST_MODIFIED
+          PBF size bytes: $PBF_BYTES
+          PBF SHA-256: $PBF_SHA256
+          BAKEIDX2 size bytes: $(stat -c%s dist/kazakhstan.bri)
+          BAKEIDX2 SHA-256: $(sha256sum dist/kazakhstan.bri | cut -d' ' -f1)
+          Incoming index: per-node directory and directed edge/source records.
+          Geometry: every consecutive OSM way-node segment is retained.
+          One-way: oneway:motorcar, oneway, and roundabout defaults are preserved.
+          Access exclusions: access/vehicle/motor_vehicle/motorcar=no or private.
+          Attribution: © OpenStreetMap contributors, ODbL.
+          EOF
+          cat dist/SOURCE-MANIFEST.txt
+
+      - name: Publish BAKEIDX2 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kazakhstan-bri2-latest
+          name: BAKE Kazakhstan Offline Routing Graph (BAKEIDX2 + incoming index)
+          body_path: dist/SOURCE-MANIFEST.txt
+          files: |
+            dist/kazakhstan.bri
+            dist/SOURCE-MANIFEST.txt
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
