@@ -84,6 +84,7 @@ pub struct RoadGraph {
     edges: HashMap<u64, Edge>,
     outgoing: HashMap<u64, Vec<u64>>,
     prohibited_turns: HashSet<(u64, u64)>,
+    only_turns: HashMap<u64, HashSet<u64>>,
 }
 
 impl RoadGraph {
@@ -125,6 +126,29 @@ impl RoadGraph {
             return Err(RoutingError::NoRoute { from: from.to, to: to.from });
         }
         self.prohibited_turns.insert((from_edge, to_edge));
+        Ok(())
+    }
+
+    /// Require the next edge after from_edge to be one of allowed_to_edges.
+    /// This models OSM only_* restrictions at a via node.
+    pub fn require_only_turn(
+        &mut self,
+        from_edge: u64,
+        allowed_to_edges: &[u64],
+    ) -> Result<(), RoutingError> {
+        let from = self.edges.get(&from_edge).ok_or(RoutingError::MissingEdge(from_edge))?;
+        if allowed_to_edges.is_empty() {
+            return Err(RoutingError::NoRoute { from: from.to, to: from.to });
+        }
+        let mut allowed = HashSet::with_capacity(allowed_to_edges.len());
+        for edge_id in allowed_to_edges {
+            let edge = self.edges.get(edge_id).ok_or(RoutingError::MissingEdge(*edge_id))?;
+            if edge.from != from.to {
+                return Err(RoutingError::NoRoute { from: from.to, to: edge.from });
+            }
+            allowed.insert(*edge_id);
+        }
+        self.only_turns.insert(from_edge, allowed);
         Ok(())
     }
 
@@ -207,6 +231,11 @@ impl RoadGraph {
                     if let Some(previous_edge) = incoming_edge {
                         if self.prohibited_turns.contains(&(previous_edge, *edge_id)) {
                             continue;
+                        }
+                        if let Some(allowed) = self.only_turns.get(&previous_edge) {
+                            if !allowed.contains(edge_id) {
+                                continue;
+                            }
                         }
                     }
 
@@ -333,6 +362,20 @@ mod tests {
         graph.prohibit_turn(10, 11).unwrap();
         let route = graph.route(1, 4, RouteMode::Shortest).unwrap();
         assert_eq!(route.edge_ids, vec![12, 13]);
+    }
+
+    #[test]
+    fn only_turn_restriction_rejects_other_outgoing_edges() {
+        let mut graph = sample_graph();
+        graph.require_only_turn(10, &[11]).unwrap();
+        let route = graph.route(1, 4, RouteMode::Shortest).unwrap();
+        assert_eq!(route.edge_ids, vec![10, 11]);
+    }
+
+    #[test]
+    fn only_turn_restriction_requires_connected_edges() {
+        let mut graph = sample_graph();
+        assert!(graph.require_only_turn(10, &[13]).is_err());
     }
 
     #[test]
