@@ -223,7 +223,7 @@ mod tests {
             write_u32(&mut w, INPUT_VERSION).unwrap();
             write_u64(&mut w, 4).unwrap();
             write_u64(&mut w, 3).unwrap();
-            for (id, lat, lon) in [(1,0.0,0.0),(2,0.0,0.01),(3,0.01,0.01),(4,0.0,0.02)] {
+            for (id, lat, lon) in [(1_u64,0.0_f64,0.0_f64),(2,0.0,0.01),(3,0.01,0.01),(4,0.0,0.02)] {
                 write_u64(&mut w, id).unwrap();
                 w.write_all(&lat.to_le_bytes()).unwrap();
                 w.write_all(&lon.to_le_bytes()).unwrap();
