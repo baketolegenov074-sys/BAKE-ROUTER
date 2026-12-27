@@ -172,6 +172,7 @@ fn read_f64<R: Read>(reader: &mut R) -> std::io::Result<f64> {
 pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dyn Error>> {
     let mut stats = ImportStats::default();
     let mut required_nodes = HashSet::<i64>::new();
+    let mut road_node_ids = HashSet::<i64>::new();
     let mut roads = Vec::<RoadWay>::new();
     let mut barriers = Vec::<Vec<i64>>::new();
     let mut restrictions = Vec::<TurnRestriction>::new();
@@ -182,6 +183,7 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
         stats.source_ways += 1;
         if let Some(road) = parse_road_way(&way) {
             required_nodes.extend(road.node_ids.iter().copied());
+            road_node_ids.extend(road.node_ids.iter().copied());
             roads.push(road);
         } else if is_physical_barrier(&way) && way.nodes.len() >= 2 {
             let ids: Vec<i64> = way.nodes.iter().map(|n| n.0).collect();
@@ -242,7 +244,7 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
         }
     }
 
-    let graph_nodes: Vec<Node> = coordinates.iter().filter_map(|(id, (latitude, longitude))|
+    let graph_nodes: Vec<Node> = coordinates.iter().filter(|(id, _)| road_node_ids.contains(id)).filter_map(|(id, (latitude, longitude))|
         u64::try_from(*id).ok().map(|id| Node { id, latitude: *latitude, longitude: *longitude })
     ).collect();
     let mut writer = BufWriter::new(File::create(output)?);
@@ -389,8 +391,8 @@ fn parse_road_way(way: &Way) -> Option<RoadWay> {
         name: way.tags.get("name").map(|value| value.to_string()).unwrap_or_default(),
         speed_kph: speed_kph.clamp(5, 200),
         direction,
-        separated_level: way.tags.get("bridge").is_some_and(|v| v.as_str() == "yes")
-            || way.tags.get("tunnel").is_some_and(|v| v.as_str() == "yes")
+        separated_level: way.tags.get("bridge").is_some_and(|v| v.as_str() != "no")
+            || way.tags.get("tunnel").is_some_and(|v| v.as_str() != "no")
             || way.tags.get("layer").is_some_and(|v| v.as_str() != "0"),
     })
 }
