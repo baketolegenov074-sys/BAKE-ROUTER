@@ -21,6 +21,7 @@ struct NodeRec {
 }
 #[derive(Clone, Copy)]
 struct EdgeRec {
+    id: u64,
     from: u32,
     to: u32,
     distance: u32,
@@ -91,7 +92,7 @@ fn convert(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>
     let mut edges = Vec::with_capacity(edge_count as usize);
     eprintln!("Reading {edge_count} directed road segments...");
     for edge_no in 0..edge_count {
-        let _id = read_u64(&mut r)?;
+        let id = read_u64(&mut r)?;
         let from_id = read_u64(&mut r)?;
         let to_id = read_u64(&mut r)?;
         let distance = read_u64(&mut r)?.min(u32::MAX as u64) as u32;
@@ -109,11 +110,34 @@ fn convert(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>
             names.push(name);
             id
         };
-        edges.push(EdgeRec { from, to, distance, speed, name: name_id });
+        edges.push(EdgeRec { id, from, to, distance, speed, name: name_id });
+    }
+
+    let mut restriction_pairs: Vec<(u64, u64, bool)> = Vec::new();
+    let mut trailer_magic = [0_u8; 8];
+    match r.read_exact(&mut trailer_magic) {
+        Ok(()) => {
+            if &trailer_magic != b"BAKERTN1" { return Err("unknown trailing BRG extension".into()); }
+            let count = read_u64(&mut r)?;
+            if count > edge_count.saturating_mul(32) { return Err("unreasonable turn-restriction count".into()); }
+            restriction_pairs.reserve(count as usize);
+            for _ in 0..count {
+                let from = read_u64(&mut r)?;
+                let to = read_u64(&mut r)?;
+                let mut flags = [0_u8; 8]; r.read_exact(&mut flags)?;
+                restriction_pairs.push((from, to, flags[0] != 0));
+            }
+            let mut extra = [0_u8; 1];
+            if r.read(&mut extra)? != 0 { return Err("unexpected data after BRG restrictions".into()); }
+        }
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
+        Err(e) => return Err(e.into()),
     }
 
     eprintln!("Sorting adjacency and building geographic index...");
     edges.sort_unstable_by_key(|e| e.from);
+    let edge_index_by_id: HashMap<u64, u32> = edges.iter().enumerate().map(|(i,e)| (e.id, i as u32)).collect();
+    let compact_restrictions: Vec<(u32,u32,bool)> = restriction_pairs.iter().filter_map(|(a,b,k)| Some((*edge_index_by_id.get(a)?, *edge_index_by_id.get(b)?, *k))).collect();
     let mut first = vec![0_u64; nodes.len()];
     let mut counts = vec![0_u32; nodes.len()];
     for (i, edge) in edges.iter().enumerate() {
@@ -160,6 +184,14 @@ fn convert(input: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>
         write_u64(&mut w, s.cell)?;
         write_u32(&mut w, s.node)?;
         write_u32(&mut w, 0)?;
+    }
+    // Optional BAKEIDX1 extension; the base node/edge/name/spatial layout stays unchanged.
+    w.write_all(b"BAKETRN1")?;
+    write_u64(&mut w, compact_restrictions.len() as u64)?;
+    for (from, to, only) in &compact_restrictions {
+        write_u32(&mut w, *from)?;
+        write_u32(&mut w, *to)?;
+        w.write_all(&[u8::from(*only), 0, 0, 0])?;
     }
     w.flush()?;
     eprintln!("Created {} ({} nodes, {} edges, {} road names).", output.display(), nodes.len(), edges.len(), names.len());
