@@ -584,4 +584,36 @@ mod tests {
         assert!(!crosses_barrier((-0.005, 0.01), (0.005, 0.01), &grid));
     }
 
+    #[test]
+    fn loads_and_enforces_serialized_turn_restrictions() {
+        let path = std::env::temp_dir().join(format!("bake-router-turns-{}.brg", std::process::id()));
+        {
+            let mut file = File::create(&path).unwrap();
+            file.write_all(MAGIC).unwrap();
+            write_u32(&mut file, FORMAT_VERSION).unwrap();
+            write_u64(&mut file, 4).unwrap();
+            write_u64(&mut file, 4).unwrap();
+            for (id, lat, lon) in [(1,0.0,0.0),(2,0.0,0.01),(3,0.01,0.01),(4,0.0,0.02)] {
+                write_u64(&mut file, id).unwrap();
+                write_f64(&mut file, lat).unwrap();
+                write_f64(&mut file, lon).unwrap();
+            }
+            for edge in [
+                EdgeRecord { id:10, from:1, to:2, distance_m:100, speed_kph:40 },
+                EdgeRecord { id:11, from:2, to:4, distance_m:100, speed_kph:40 },
+                EdgeRecord { id:12, from:2, to:3, distance_m:200, speed_kph:40 },
+                EdgeRecord { id:13, from:3, to:4, distance_m:200, speed_kph:40 },
+            ] { write_edge(&mut file, edge, "").unwrap(); }
+            file.write_all(b"BAKERTN1").unwrap();
+            write_u64(&mut file, 1).unwrap();
+            write_u64(&mut file, 10).unwrap();
+            write_u64(&mut file, 11).unwrap();
+            file.write_all(&[0,0,0,0,0,0,0,0]).unwrap();
+        }
+        let graph = load_graph(&path).unwrap();
+        let route = graph.route(1, 4, crate::RouteMode::Shortest).unwrap();
+        assert_eq!(route.edge_ids, vec![10, 12, 13]);
+        std::fs::remove_file(path).unwrap();
+    }
+
 }
