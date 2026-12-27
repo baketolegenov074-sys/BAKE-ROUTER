@@ -547,4 +547,38 @@ mod tests {
         assert_eq!(parse_speed_kph("90"), Some(90));
         assert_eq!(parse_speed_kph("110"), Some(110));
     }
+    #[test]
+    fn road_edge_crossing_mapped_median_barrier_is_blocked() {
+        let segment = BarrierSegment {
+            a: (0.0, 0.005), b: (0.0, 0.015),
+            a_is_way_end: true, b_is_way_end: true,
+        };
+        let grid = HashMap::from([((0, 0), vec![segment]), ((0, 1), vec![segment])]);
+        assert!(crosses_barrier((-0.005, 0.01), (0.005, 0.01), &grid));
+    }
+
+    #[test]
+    fn interior_barrier_vertex_does_not_create_a_fake_opening() {
+        let first = BarrierSegment {
+            a: (0.0, 0.005), b: (0.0, 0.01),
+            a_is_way_end: true, b_is_way_end: false,
+        };
+        let second = BarrierSegment {
+            a: (0.0, 0.01), b: (0.0, 0.015),
+            a_is_way_end: false, b_is_way_end: true,
+        };
+        let grid = HashMap::from([((0, 0), vec![first, second]), ((0, 1), vec![second])]);
+        assert!(crosses_barrier((-0.005, 0.01), (0.005, 0.01), &grid));
+    }
+
+    #[test]
+    fn mapped_barrier_way_end_is_treated_as_a_possible_opening() {
+        let segment = BarrierSegment {
+            a: (0.0, 0.005), b: (0.0, 0.01),
+            a_is_way_end: true, b_is_way_end: true,
+        };
+        let grid = HashMap::from([((0, 0), vec![segment])]);
+        assert!(!crosses_barrier((-0.005, 0.01), (0.005, 0.01), &grid));
+    }
+
 }
