@@ -260,6 +260,8 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
 
     let mut next_edge_id = 1_u64;
     let mut edge_count = 0_u64;
+    let needed_incoming: HashSet<(i64, i64)> = restrictions.iter().map(|r| (r.from_way, r.via_node)).collect();
+    let needed_outgoing: HashSet<(i64, i64)> = restrictions.iter().map(|r| (r.to_way, r.via_node)).collect();
     let mut incoming: HashMap<(i64, i64), Vec<u64>> = HashMap::new();
     let mut outgoing: HashMap<(i64, i64), Vec<u64>> = HashMap::new();
     for road in &roads {
@@ -278,8 +280,12 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
                 write_edge(&mut writer, EdgeRecord { id, from: source, to: target, distance_m, speed_kph: road.speed_kph }, &road.name)?;
                 next_edge_id += 1;
                 edge_count += 1;
-                outgoing.entry((road.id as i64, source_osm)).or_default().push(id);
-                incoming.entry((road.id as i64, target_osm)).or_default().push(id);
+                if needed_outgoing.contains(&(road.id as i64, source_osm)) {
+                    outgoing.entry((road.id as i64, source_osm)).or_default().push(id);
+                }
+                if needed_incoming.contains(&(road.id as i64, target_osm)) {
+                    incoming.entry((road.id as i64, target_osm)).or_default().push(id);
+                }
                 Ok(())
             };
             if road.direction != Direction::Reverse { add_edge(pair[0], pair[1], from, to)?; }
