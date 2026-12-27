@@ -336,6 +336,8 @@ mod tests {
                 Edge { id: 11, from: 2, to: 4, distance_m: 1_000, speed_kph: 30, road_name: Some("A".into()) },
                 Edge { id: 12, from: 1, to: 3, distance_m: 1_600, speed_kph: 100, road_name: Some("B".into()) },
                 Edge { id: 13, from: 3, to: 4, distance_m: 1_600, speed_kph: 100, road_name: Some("B".into()) },
+                // Deliberately attractive illegal exit from node 2; only-turn must reject it.
+                Edge { id: 14, from: 2, to: 4, distance_m: 100, speed_kph: 100, road_name: Some("C".into()) },
             ],
         ).unwrap()
     }
