@@ -208,4 +208,53 @@ fn main() {
         eprintln!("Graph conversion failed: {e}");
         std::process::exit(1);
     }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_conversion_remaps_turn_edges_after_csr_sort() {
+        let base = std::env::temp_dir().join(format!("bake-compact-turns-{}", std::process::id()));
+        let input = base.with_extension("brg");
+        let output = base.with_extension("bri");
+        {
+            let mut w = BufWriter::new(File::create(&input).unwrap());
+            w.write_all(INPUT_MAGIC).unwrap();
+            write_u32(&mut w, INPUT_VERSION).unwrap();
+            write_u64(&mut w, 4).unwrap();
+            write_u64(&mut w, 3).unwrap();
+            for (id, lat, lon) in [(1,0.0,0.0),(2,0.0,0.01),(3,0.01,0.01),(4,0.0,0.02)] {
+                write_u64(&mut w, id).unwrap();
+                w.write_all(&lat.to_le_bytes()).unwrap();
+                w.write_all(&lon.to_le_bytes()).unwrap();
+            }
+            // Deliberately write edges out of CSR order.
+            for (id, from, to) in [(10_u64,2_u64,4_u64),(11,1,2),(12,2,3)] {
+                write_u64(&mut w, id).unwrap();
+                write_u64(&mut w, from).unwrap();
+                write_u64(&mut w, to).unwrap();
+                write_u64(&mut w, 100).unwrap();
+                write_u16(&mut w, 40).unwrap();
+                write_u16(&mut w, 0).unwrap();
+            }
+            w.write_all(b"BAKERTN1").unwrap();
+            write_u64(&mut w, 1).unwrap();
+            write_u64(&mut w, 11).unwrap();
+            write_u64(&mut w, 10).unwrap();
+            w.write_all(&[0,0,0,0,0,0,0,0]).unwrap();
+            w.flush().unwrap();
+        }
+        convert(&input, &output).unwrap();
+        let bytes = std::fs::read(&output).unwrap();
+        let marker = bytes.windows(8).position(|w| w == b"BAKETRN1").unwrap();
+        let count = u64::from_le_bytes(bytes[marker+8..marker+16].try_into().unwrap());
+        let from = u32::from_le_bytes(bytes[marker+16..marker+20].try_into().unwrap());
+        let to = u32::from_le_bytes(bytes[marker+20..marker+24].try_into().unwrap());
+        assert_eq!(count, 1);
+        assert_eq!((from, to), (0, 1));
+        std::fs::remove_file(input).unwrap();
+        std::fs::remove_file(output).unwrap();
+    }
+}
+
 }
