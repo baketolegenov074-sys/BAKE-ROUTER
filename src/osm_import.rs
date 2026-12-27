@@ -3,7 +3,7 @@
 //! The importer is deliberately separate from routing. It reads only roads
 //! usable by ordinary motor vehicles and preserves OSM node IDs and road names.
 
-use osmpbfreader::{OsmPbfReader, Way};
+use osmpbfreader::{OsmId, OsmPbfReader, Way};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::File;
@@ -22,6 +22,7 @@ struct RoadWay {
     name: String,
     speed_kph: u16,
     direction: Direction,
+    separated_level: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,9 @@ pub struct ImportStats {
     pub graph_nodes: u64,
     pub directed_edges: u64,
     pub skipped_segments: u64,
+    pub turn_restrictions: u64,
+    pub barrier_segments: u64,
+    pub blocked_barrier_edges: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +52,14 @@ struct EdgeRecord {
     distance_m: u64,
     speed_kph: u16,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct TurnRestriction { from_way: i64, via_node: i64, to_way: i64, only: bool }
+
+#[derive(Debug, Clone, Copy)]
+struct BarrierSegment { a: (f64, f64), b: (f64, f64) }
+
+type RestrictionRecord = (u64, u64, bool);
 
 /// Load a previously imported BAKE ROUTER graph file.
 pub fn load_graph(path: &Path) -> Result<crate::RoadGraph, Box<dyn Error>> {
@@ -140,52 +152,83 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
     let mut stats = ImportStats::default();
     let mut required_nodes = HashSet::<i64>::new();
     let mut roads = Vec::<RoadWay>::new();
+    let mut barriers = Vec::<Vec<i64>>::new();
+    let mut restrictions = Vec::<TurnRestriction>::new();
 
-    // Pass 1: collect eligible roads and the node IDs they reference.
     let mut reader = OsmPbfReader::new(File::open(input)?);
     for item in reader.iter_ways() {
         let way = item?;
         stats.source_ways += 1;
         if let Some(road) = parse_road_way(&way) {
-            for node_id in &road.node_ids {
-                required_nodes.insert(*node_id);
-            }
+            required_nodes.extend(road.node_ids.iter().copied());
             roads.push(road);
+        } else if is_physical_barrier(&way) && way.nodes.len() >= 2 {
+            let ids: Vec<i64> = way.nodes.iter().map(|n| n.0).collect();
+            required_nodes.extend(ids.iter().copied());
+            barriers.push(ids);
         }
     }
 
-    if roads.is_empty() {
-        return Err("PBF contains no eligible motor-vehicle roads".into());
+    // OSM via-node restrictions. Via-way relations are intentionally not
+    // guessed or converted into a weaker node restriction.
+    let mut reader = OsmPbfReader::new(File::open(input)?);
+    for item in reader.iter_relations() {
+        let rel = item?;
+        if rel.tags.get("type").map(|v| v.as_str()) != Some("restriction") { continue; }
+        let restriction = rel.tags.get("restriction:motorcar")
+            .or_else(|| rel.tags.get("restriction:motor_vehicle"))
+            .or_else(|| rel.tags.get("restriction:vehicle"))
+            .or_else(|| rel.tags.get("restriction"));
+        let Some(value) = restriction.map(|v| v.as_str()) else { continue; };
+        if !value.starts_with("no_") && !value.starts_with("only_") { continue; }
+        if rel.tags.get("except").is_some_and(|v| v.as_str().split(';')
+            .any(|x| matches!(x.trim(), "motorcar" | "motor_vehicle" | "vehicle"))) { continue; }
+        let from = rel.refs.iter().find(|r| r.role == "from")
+            .and_then(|r| r.member.way()).map(|v| v.0);
+        let to = rel.refs.iter().find(|r| r.role == "to")
+            .and_then(|r| r.member.way()).map(|v| v.0);
+        let via: Vec<i64> = rel.refs.iter().filter(|r| r.role == "via")
+            .filter_map(|r| match r.member { OsmId::Node(n) => Some(n.0), _ => None }).collect();
+        if let (Some(from_way), Some(to_way), [via_node]) = (from, to, via.as_slice()) {
+            restrictions.push(TurnRestriction { from_way, via_node: *via_node, to_way, only: value.starts_with("only_") });
+        }
     }
 
-    // Pass 2: retain coordinates only for nodes used by eligible roads.
+    if roads.is_empty() { return Err("PBF contains no eligible motor-vehicle roads".into()); }
+
     let mut coordinates = HashMap::<i64, (f64, f64)>::with_capacity(required_nodes.len());
     let mut reader = OsmPbfReader::new(File::open(input)?);
     for item in reader.iter_nodes() {
         let node = item?;
-        let id = node.id.0;
-        if required_nodes.contains(&id) {
-            coordinates.insert(id, (node.lat(), node.lon()));
+        if required_nodes.contains(&node.id.0) { coordinates.insert(node.id.0, (node.lat(), node.lon())); }
+    }
+
+    // Spatially index mapped physical barriers; this prevents a graph edge
+    // from jumping across a median fence/wall/guard rail.
+    let mut barrier_grid: HashMap<(i32, i32), Vec<BarrierSegment>> = HashMap::new();
+    for ids in &barriers {
+        for pair in ids.windows(2) {
+            let (Some(&a), Some(&b)) = (coordinates.get(&pair[0]), coordinates.get(&pair[1])) else { continue; };
+            let seg = BarrierSegment { a, b };
+            stats.barrier_segments += 1;
+            let min_y = (a.0.min(b.0) * 100.0).floor() as i32;
+            let max_y = (a.0.max(b.0) * 100.0).floor() as i32;
+            let min_x = (a.1.min(b.1) * 100.0).floor() as i32;
+            let max_x = (a.1.max(b.1) * 100.0).floor() as i32;
+            for y in min_y..=max_y { for x in min_x..=max_x {
+                barrier_grid.entry((y, x)).or_default().push(seg);
+            }}
         }
     }
 
-    let graph_nodes: Vec<Node> = coordinates
-        .iter()
-        .filter_map(|(id, (latitude, longitude))| {
-            u64::try_from(*id).ok().map(|id| Node { id, latitude: *latitude, longitude: *longitude })
-        })
-        .collect();
-
-    let file = File::create(output)?;
-    let mut writer = BufWriter::new(file);
-
-    // File layout: magic[8], version[u32], node_count[u64], edge_count[u64],
-    // node records, then directed edge records.
+    let graph_nodes: Vec<Node> = coordinates.iter().filter_map(|(id, (latitude, longitude))|
+        u64::try_from(*id).ok().map(|id| Node { id, latitude: *latitude, longitude: *longitude })
+    ).collect();
+    let mut writer = BufWriter::new(File::create(output)?);
     writer.write_all(MAGIC)?;
     write_u32(&mut writer, FORMAT_VERSION)?;
     write_u64(&mut writer, graph_nodes.len() as u64)?;
-    write_u64(&mut writer, 0)?; // Patched after edge streaming.
-
+    write_u64(&mut writer, 0)?;
     for node in &graph_nodes {
         write_u64(&mut writer, node.id)?;
         write_f64(&mut writer, node.latitude)?;
@@ -194,50 +237,101 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
 
     let mut next_edge_id = 1_u64;
     let mut edge_count = 0_u64;
-
+    let mut incoming: HashMap<(i64, i64), Vec<u64>> = HashMap::new();
+    let mut outgoing: HashMap<(i64, i64), Vec<u64>> = HashMap::new();
     for road in &roads {
         for pair in road.node_ids.windows(2) {
-            let Some(&(lat1, lon1)) = coordinates.get(&pair[0]) else {
-                stats.skipped_segments += 1;
-                continue;
-            };
-            let Some(&(lat2, lon2)) = coordinates.get(&pair[1]) else {
-                stats.skipped_segments += 1;
-                continue;
+            let (Some(&a), Some(&b)) = (coordinates.get(&pair[0]), coordinates.get(&pair[1])) else {
+                stats.skipped_segments += 1; continue;
             };
             let (Ok(from), Ok(to)) = (u64::try_from(pair[0]), u64::try_from(pair[1])) else {
-                stats.skipped_segments += 1;
-                continue;
+                stats.skipped_segments += 1; continue;
             };
-            let distance_m = haversine_m(lat1, lon1, lat2, lon2).max(1);
-
-            if road.direction != Direction::Reverse {
-                write_edge(&mut writer, EdgeRecord {
-                    id: next_edge_id, from, to, distance_m, speed_kph: road.speed_kph,
-                }, &road.name)?;
+            let distance_m = haversine_m(a.0, a.1, b.0, b.1).max(1);
+            let blocked = !road.separated_level && crosses_barrier(a, b, &barrier_grid);
+            if blocked { stats.blocked_barrier_edges += 1; continue; }
+            let mut add_edge = |source_osm: i64, target_osm: i64, source: u64, target: u64| -> Result<(), Box<dyn Error>> {
+                let id = next_edge_id;
+                write_edge(&mut writer, EdgeRecord { id, from: source, to: target, distance_m, speed_kph: road.speed_kph }, &road.name)?;
                 next_edge_id += 1;
                 edge_count += 1;
-            }
-            if road.direction != Direction::Forward {
-                write_edge(&mut writer, EdgeRecord {
-                    id: next_edge_id, from: to, to: from, distance_m, speed_kph: road.speed_kph,
-                }, &road.name)?;
-                next_edge_id += 1;
-                edge_count += 1;
-            }
+                outgoing.entry((road.id as i64, source_osm)).or_default().push(id);
+                incoming.entry((road.id as i64, target_osm)).or_default().push(id);
+                Ok(())
+            };
+            if road.direction != Direction::Reverse { add_edge(pair[0], pair[1], from, to)?; }
+            if road.direction != Direction::Forward { add_edge(pair[1], pair[0], to, from)?; }
         }
     }
+
+    let mut restriction_records: Vec<RestrictionRecord> = Vec::new();
+    for r in &restrictions {
+        let from_edges = incoming.get(&(r.from_way, r.via_node)).cloned().unwrap_or_default();
+        let to_edges = outgoing.get(&(r.to_way, r.via_node)).cloned().unwrap_or_default();
+        for from in &from_edges { for to in &to_edges { restriction_records.push((*from, *to, r.only)); } }
+    }
+    restriction_records.sort_unstable();
+    restriction_records.dedup();
 
     writer.flush()?;
     let mut file = writer.into_inner()?;
     file.seek(SeekFrom::Start(20))?;
     file.write_all(&edge_count.to_le_bytes())?;
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(b"BAKERTN1")?;
+    write_u64(&mut file, restriction_records.len() as u64)?;
+    for (from, to, only) in &restriction_records {
+        write_u64(&mut file, *from)?;
+        write_u64(&mut file, *to)?;
+        file.write_all(&[u8::from(*only), 0, 0, 0, 0, 0, 0, 0])?;
+    }
     file.flush()?;
 
     stats.road_ways = roads.len() as u64;
     stats.graph_nodes = graph_nodes.len() as u64;
     stats.directed_edges = edge_count;
+    stats.turn_restrictions = restriction_records.len() as u64;
     Ok(stats)
+}
+
+fn is_physical_barrier(way: &Way) -> bool {
+    matches!(way.tags.get("barrier").map(|v| v.as_str()),
+        Some("fence" | "wall" | "guard_rail" | "jersey_barrier" | "median_strip" | "block" | "retaining_wall"))
+}
+
+fn crosses_barrier(a: (f64, f64), b: (f64, f64), grid: &HashMap<(i32, i32), Vec<BarrierSegment>>) -> bool {
+    let min_y = (a.0.min(b.0) * 100.0).floor() as i32;
+    let max_y = (a.0.max(b.0) * 100.0).floor() as i32;
+    let min_x = (a.1.min(b.1) * 100.0).floor() as i32;
+    let max_x = (a.1.max(b.1) * 100.0).floor() as i32;
+    let mut seen = HashSet::<(i64, i64, i64, i64)>::new();
+    for y in min_y..=max_y { for x in min_x..=max_x {
+        if let Some(segments) = grid.get(&(y, x)) {
+            for s in segments {
+                let key = ((s.a.0 * 1e7) as i64, (s.a.1 * 1e7) as i64, (s.b.0 * 1e7) as i64, (s.b.1 * 1e7) as i64);
+                if !seen.insert(key) { continue; }
+                if let Some((_t, u)) = intersection_parameters(a, b, s.a, s.b) {
+                    if u > 0.015 && u < 0.985 { return true; }
+                }
+            }
+        }
+    }}
+    false
+}
+
+fn intersection_parameters(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> Option<(f64, f64)> {
+    let lat0 = ((a.0 + b.0 + c.0 + d.0) * 0.25).to_radians();
+    let sx = 111_320.0 * lat0.cos();
+    let sy = 110_540.0;
+    let (ax, ay, bx, by) = (a.1*sx, a.0*sy, b.1*sx, b.0*sy);
+    let (cx, cy, dx, dy) = (c.1*sx, c.0*sy, d.1*sx, d.0*sy);
+    let (rx, ry, qx, qy) = (bx-ax, by-ay, dx-cx, dy-cy);
+    let denom = rx*qy - ry*qx;
+    if denom.abs() < 1e-8 { return None; }
+    let (px, py) = (cx-ax, cy-ay);
+    let t = (px*qy - py*qx) / denom;
+    let u = (px*ry - py*rx) / denom;
+    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) { Some((t,u)) } else { None }
 }
 
 fn parse_road_way(way: &Way) -> Option<RoadWay> {
@@ -274,6 +368,9 @@ fn parse_road_way(way: &Way) -> Option<RoadWay> {
         name: way.tags.get("name").map(|value| value.to_string()).unwrap_or_default(),
         speed_kph: speed_kph.clamp(5, 200),
         direction,
+        separated_level: way.tags.get("bridge").is_some_and(|v| v.as_str() == "yes")
+            || way.tags.get("tunnel").is_some_and(|v| v.as_str() == "yes")
+            || way.tags.get("layer").is_some_and(|v| v.as_str() != "0"),
     })
 }
 
