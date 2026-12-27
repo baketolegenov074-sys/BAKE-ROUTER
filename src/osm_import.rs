@@ -577,7 +577,7 @@ mod tests {
             a: (0.0, 0.005), b: (0.0, 0.01),
             a_is_way_end: true, b_is_way_end: true,
         };
-        let grid = HashMap::from([((0, 0), vec![segment])]);
+        let grid = HashMap::from([((0, 1), vec![segment])]);
         assert!(!crosses_barrier((-0.005, 0.01), (0.005, 0.01), &grid));
     }
 
