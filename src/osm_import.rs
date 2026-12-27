@@ -57,7 +57,7 @@ struct EdgeRecord {
 struct TurnRestriction { from_way: i64, via_node: i64, to_way: i64, only: bool }
 
 #[derive(Debug, Clone, Copy)]
-struct BarrierSegment { a: (f64, f64), b: (f64, f64) }
+struct BarrierSegment { a: (f64, f64), b: (f64, f64), a_is_way_end: bool, b_is_way_end: bool }
 
 type RestrictionRecord = (u64, u64, bool);
 
@@ -230,9 +230,9 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
     // from jumping across a median fence/wall/guard rail.
     let mut barrier_grid: HashMap<(i32, i32), Vec<BarrierSegment>> = HashMap::new();
     for ids in &barriers {
-        for pair in ids.windows(2) {
+        for (segment_index, pair) in ids.windows(2).enumerate() {
             let (Some(&a), Some(&b)) = (coordinates.get(&pair[0]), coordinates.get(&pair[1])) else { continue; };
-            let seg = BarrierSegment { a, b };
+            let seg = BarrierSegment { a, b, a_is_way_end: segment_index == 0, b_is_way_end: segment_index + 2 == ids.len() };
             stats.barrier_segments += 1;
             let min_y = (a.0.min(b.0) * 100.0).floor() as i32;
             let max_y = (a.0.max(b.0) * 100.0).floor() as i32;
@@ -319,7 +319,7 @@ pub fn import_osm_pbf(input: &Path, output: &Path) -> Result<ImportStats, Box<dy
 
 fn is_physical_barrier(way: &Way) -> bool {
     matches!(way.tags.get("barrier").map(|v| v.as_str()),
-        Some("fence" | "wall" | "guard_rail" | "jersey_barrier" | "median_strip" | "block" | "retaining_wall"))
+        Some("fence" | "wall" | "guard_rail" | "jersey_barrier" | "median_strip" | "median" | "concrete" | "chain" | "block" | "retaining_wall"))
 }
 
 fn crosses_barrier(a: (f64, f64), b: (f64, f64), grid: &HashMap<(i32, i32), Vec<BarrierSegment>>) -> bool {
@@ -334,7 +334,9 @@ fn crosses_barrier(a: (f64, f64), b: (f64, f64), grid: &HashMap<(i32, i32), Vec<
                 let key = ((s.a.0 * 1e7) as i64, (s.a.1 * 1e7) as i64, (s.b.0 * 1e7) as i64, (s.b.1 * 1e7) as i64);
                 if !seen.insert(key) { continue; }
                 if let Some((_t, u)) = intersection_parameters(a, b, s.a, s.b) {
-                    if u > 0.015 && u < 0.985 { return true; }
+                    let continuous_barrier_at_hit = if u <= 0.015 { !s.a_is_way_end }
+                        else if u >= 0.985 { !s.b_is_way_end } else { true };
+                    if continuous_barrier_at_hit { return true; }
                 }
             }
         }
