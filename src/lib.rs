@@ -336,8 +336,6 @@ mod tests {
                 Edge { id: 11, from: 2, to: 4, distance_m: 1_000, speed_kph: 30, road_name: Some("A".into()) },
                 Edge { id: 12, from: 1, to: 3, distance_m: 1_600, speed_kph: 100, road_name: Some("B".into()) },
                 Edge { id: 13, from: 3, to: 4, distance_m: 1_600, speed_kph: 100, road_name: Some("B".into()) },
-                // Deliberately attractive illegal exit from node 2; only-turn must reject it.
-                Edge { id: 14, from: 2, to: 4, distance_m: 100, speed_kph: 100, road_name: Some("C".into()) },
             ],
         ).unwrap()
     }
@@ -369,6 +367,10 @@ mod tests {
     #[test]
     fn only_turn_restriction_rejects_other_outgoing_edges() {
         let mut graph = sample_graph();
+        // Keep this shortcut local to the only-turn test.
+        let illegal_exit = Edge { id: 14, from: 2, to: 4, distance_m: 100, speed_kph: 100, road_name: Some("C".into()) };
+        graph.outgoing.entry(2).or_default().push(illegal_exit.id);
+        graph.edges.insert(illegal_exit.id, illegal_exit);
         graph.require_only_turn(10, &[11]).unwrap();
         let route = graph.route(1, 4, RouteMode::Shortest).unwrap();
         assert_eq!(route.edge_ids, vec![10, 11]);
