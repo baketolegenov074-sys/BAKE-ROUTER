@@ -327,12 +327,9 @@ fn crosses_barrier(a: (f64, f64), b: (f64, f64), grid: &HashMap<(i32, i32), Vec<
     let max_y = (a.0.max(b.0) * 100.0).floor() as i32;
     let min_x = (a.1.min(b.1) * 100.0).floor() as i32;
     let max_x = (a.1.max(b.1) * 100.0).floor() as i32;
-    let mut seen = HashSet::<(i64, i64, i64, i64)>::new();
     for y in min_y..=max_y { for x in min_x..=max_x {
         if let Some(segments) = grid.get(&(y, x)) {
             for s in segments {
-                let key = ((s.a.0 * 1e7) as i64, (s.a.1 * 1e7) as i64, (s.b.0 * 1e7) as i64, (s.b.1 * 1e7) as i64);
-                if !seen.insert(key) { continue; }
                 if let Some((_t, u)) = intersection_parameters(a, b, s.a, s.b) {
                     let continuous_barrier_at_hit = if u <= 0.015 { !s.a_is_way_end }
                         else if u >= 0.985 { !s.b_is_way_end } else { true };
