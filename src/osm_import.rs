@@ -125,11 +125,32 @@ pub fn load_graph(path: &Path) -> Result<crate::RoadGraph, Box<dyn Error>> {
             road_name: if road_name.is_empty() { None } else { Some(road_name) },
         });
     }
-    let mut trailing = [0_u8; 1];
-    if reader.read(&mut trailing)? != 0 {
-        return Err("routing graph contains unexpected trailing data".into());
+    let mut graph = crate::RoadGraph::new(nodes, edges)?;
+    let mut extension = [0_u8; 8];
+    match reader.read_exact(&mut extension) {
+        Ok(()) => {
+            if &extension != b"BAKERTN1" { return Err("unknown routing graph extension".into()); }
+            let count = read_u64(&mut reader)?;
+            if count > edge_count.saturating_mul(32) { return Err("unreasonable turn-restriction count".into()); }
+            let mut only: HashMap<u64, Vec<u64>> = HashMap::new();
+            for _ in 0..count {
+                let from = read_u64(&mut reader)?;
+                let to = read_u64(&mut reader)?;
+                let mut flags = [0_u8; 8]; reader.read_exact(&mut flags)?;
+                if flags[0] != 0 { only.entry(from).or_default().push(to); }
+                else { graph.prohibit_turn(from, to)?; }
+            }
+            for (from, mut allowed) in only {
+                allowed.sort_unstable(); allowed.dedup();
+                graph.require_only_turn(from, &allowed)?;
+            }
+            let mut extra = [0_u8; 1];
+            if reader.read(&mut extra)? != 0 { return Err("unexpected data after turn restrictions".into()); }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+        Err(e) => return Err(e.into()),
     }
-    Ok(crate::RoadGraph::new(nodes, edges)?)
+    Ok(graph)
 }
 
 fn read_u32<R: Read>(reader: &mut R) -> std::io::Result<u32> {
