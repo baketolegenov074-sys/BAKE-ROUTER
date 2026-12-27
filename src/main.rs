@@ -13,6 +13,9 @@ fn main() {
                     println!("Graph nodes: {}", stats.graph_nodes);
                     println!("Directed road segments: {}", stats.directed_edges);
                     println!("Skipped incomplete segments: {}", stats.skipped_segments);
+                    println!("Resolved OSM turn restriction pairs: {}", stats.turn_restrictions);
+                    println!("Physical barrier segments indexed: {}", stats.barrier_segments);
+                    println!("Road edges blocked by physical barriers: {}", stats.blocked_barrier_edges);
                     println!("Output: {}", output.display());
                 }
                 Err(error) => {
