@@ -3,7 +3,7 @@ name: Build BAKE ROUTER Android graph
 on:
   push:
     branches:
-      - android-offline-runtime
+      - restrictions-x1
     paths:
       - 'src/**'
       - 'Cargo.toml'
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bake-router-android-graph
+  group: bake-router-restrictions-x1
   cancel-in-progress: false
 
 jobs:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: android-offline-runtime
+          ref: restrictions-x1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Download saved Kazakhstan OSM source
@@ -44,7 +44,7 @@ jobs:
       - name: Upload indexed Android graph
         uses: actions/upload-artifact@v4
         with:
-          name: bake-router-kazakhstan-mobile-indexed
+          name: bake-router-kazakhstan-restrictions-x1-test
           path: output/kazakhstan.bri
           if-no-files-found: error
           retention-days: 14
